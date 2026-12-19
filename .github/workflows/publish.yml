@@ -105,7 +105,7 @@ jobs:
           code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 4 --retry-delay 3 "$PAGES_REPO_URL/config" || true)
           if [ "$code" = 200 ]; then
             ostree --repo=site/repo remote add --no-gpg-verify live "$PAGES_REPO_URL"
-            ostree --repo=site/repo pull --mirror live
+            ostree --repo=site/repo pull --mirror --max-outstanding-fetcher-requests=1 live
             ostree --repo=site/repo remote delete live
           elif [ "$code" != 404 ]; then
             echo "::error::reading the live remote returned HTTP $code" >&2
