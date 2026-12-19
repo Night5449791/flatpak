@@ -1,0 +1,128 @@
+# Build an app and publish it into the single Night5449791 Flatpak remote.
+#
+#     flatpak remote-add --if-not-exists Night5449791 \
+#         https://night5449791.github.io/flatpak/night5449791.flatpakrepo
+#     flatpak install Night5449791 io.github.Night5449791.Soberium
+#
+# Publishing a new build merges the refs already on the live remote first, so
+# deploying one app never removes another app from the shared OSTree repo.
+# Dispatch with a v* tag to move that app's `stable` branch; dispatch with a
+# branch or commit to update its `master` branch only:
+#
+#     gh workflow run publish.yml -f source_ref=v0.54.0
+
+name: Publish Flatpak remote
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'Soberium git ref to build (branch, tag, or commit)'
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flatpak-pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish ${{ inputs.source_ref }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      APP_ID: io.github.Night5449791.Soberium
+      PAGES_REPO_URL: https://night5449791.github.io/flatpak/repo/
+    steps:
+      - name: Check out the remote repository
+        uses: actions/checkout@v4
+
+      - name: Check out Soberium
+        uses: actions/checkout@v4
+        with:
+          repository: Night5449791/Soberium
+          ref: ${{ inputs.source_ref || 'main' }}
+          path: src/soberium
+          fetch-depth: 0
+
+      - name: Resolve release tag
+        id: release
+        env:
+          SOURCE_REF: ${{ inputs.source_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          if [[ "$SOURCE_REF" =~ ^v[0-9] ]]; then
+            tag="$SOURCE_REF"
+          else
+            tag=$(git -C src/soberium describe --tags --exact-match 2>/dev/null || true)
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Install flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils ostree curl
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+
+      - name: Build Soberium
+        run: src/soberium/packaging/build-flatpak.sh
+
+      - name: Merge into the live remote
+        run: |
+          set -euo pipefail
+          mkdir -p site
+          cp night5449791.flatpakrepo site/night5449791.flatpakrepo
+          ostree --repo=site/repo init --mode=archive-z2
+
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 4 --retry-delay 3 "$PAGES_REPO_URL/config" || true)
+          if [ "$code" = 200 ]; then
+            ostree --repo=site/repo remote add --no-gpg-verify live "$PAGES_REPO_URL"
+            ostree --repo=site/repo pull --mirror live
+            ostree --repo=site/repo remote delete live
+          elif [ "$code" != 404 ]; then
+            echo "::error::reading the live remote returned HTTP $code" >&2
+            exit 1
+          fi
+
+          built=src/soberium/target/flatpak-repo
+          mkdir -p "$built/refs/remotes" "$built/refs/mirrors"
+          mapfile -t refs < <(ostree --repo="$built" refs | grep -v ':')
+          ostree --repo=site/repo pull-local "$built" "${refs[@]}"
+          echo 'refs in the merged repo:'
+          ostree --repo=site/repo refs
+
+      - name: Update the stable channel
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$RELEASE_TAG" ]; then
+            APP_ID="$APP_ID" PAGES_REPO_URL="$PAGES_REPO_URL" RELEASE_TAG="$RELEASE_TAG" \
+              bash src/soberium/packaging/flatpak-stable.sh site/repo
+          fi
+          if ostree --repo=site/repo refs | grep -q '/stable$'; then
+            flatpak build-update-repo --default-branch=stable site/repo
+          else
+            flatpak build-update-repo site/repo
+          fi
+
+      - uses: actions/configure-pages@v5
+        with:
+          enablement: true
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

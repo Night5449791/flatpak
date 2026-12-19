@@ -1,0 +1,16 @@
+# The single Flatpak remote for all Night5449791 apps. Published to GitHub Pages
+# by .github/workflows/publish.yml from the Night5449791/flatpak repository.
+#
+#     flatpak remote-add --if-not-exists Night5449791 \
+#         https://night5449791.github.io/flatpak/night5449791.flatpakrepo
+#     flatpak install Night5449791 io.github.Night5449791.Soberium
+#
+# One OSTree repository can hold refs for any number of app IDs, so new
+# io.github.Night5449791.* apps are added to the same remote rather than given
+# a remote of their own.
+[Flatpak Repo]
+Title=Night5449791
+Url=https://night5449791.github.io/flatpak/repo/
+Homepage=https://night5449791.github.io/
+Icon=https://raw.githubusercontent.com/Night5449791/night5449791.github.io/main/assets/inhaler-vapelogo-dark.png
+Description=Flatpak apps published by Night5449791.
