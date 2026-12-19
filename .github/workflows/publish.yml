@@ -68,6 +68,23 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
+      - name: Import the signing key
+        env:
+          KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+          KEYID: ${{ secrets.FLATPAK_GPG_KEY_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEY:-}" ] || [ -z "${KEYID:-}" ]; then
+            echo "::error::FLATPAK_GPG_PRIVATE_KEY and FLATPAK_GPG_KEY_ID must be set" >&2
+            exit 1
+          fi
+          home="$RUNNER_TEMP/gnupg"
+          mkdir -p "$home"
+          chmod 700 "$home"
+          printf '%s' "$KEY" | gpg --homedir "$home" --batch --import
+          echo "FLATPAK_GPG_HOME=$home" >> "$GITHUB_ENV"
+          echo "FLATPAK_GPG_KEY_ID=$KEYID" >> "$GITHUB_ENV"
+
       - name: Install flatpak
         run: |
           sudo apt-get update
@@ -82,6 +99,7 @@ jobs:
           set -euo pipefail
           mkdir -p site
           cp night5449791.flatpakrepo site/night5449791.flatpakrepo
+          cp night5449791.gpg site/night5449791.gpg
           ostree --repo=site/repo init --mode=archive-z2
 
           code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 4 --retry-delay 3 "$PAGES_REPO_URL/config" || true)
@@ -110,10 +128,11 @@ jobs:
             APP_ID="$APP_ID" PAGES_REPO_URL="$PAGES_REPO_URL" RELEASE_TAG="$RELEASE_TAG" \
               bash src/soberium/packaging/flatpak-stable.sh site/repo
           fi
+          repo_args=(--gpg-homedir="$FLATPAK_GPG_HOME" --gpg-sign="$FLATPAK_GPG_KEY_ID")
           if ostree --repo=site/repo refs | grep -q '/stable$'; then
-            flatpak build-update-repo --default-branch=stable site/repo
+            flatpak build-update-repo --default-branch=stable "${repo_args[@]}" site/repo
           else
-            flatpak build-update-repo site/repo
+            flatpak build-update-repo "${repo_args[@]}" site/repo
           fi
 
       - uses: actions/configure-pages@v5
