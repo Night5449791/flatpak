@@ -111,6 +111,8 @@ jobs:
           if [ ! -d site/repo ]; then
             ostree --repo=site/repo init --mode=archive-z2
           fi
+          # Git does not keep the empty directories ostree expects in a repo.
+          mkdir -p site/repo/refs/remotes site/repo/refs/mirrors site/repo/tmp site/repo/state
 
           built=src/soberium/target/flatpak-repo
           mkdir -p "$built/refs/remotes" "$built/refs/mirrors"
