@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
-      contents: read
+      contents: write
       pages: write
       id-token: write
     environment:
@@ -97,19 +97,19 @@ jobs:
       - name: Merge into the live remote
         run: |
           set -euo pipefail
+
+          # The previous published remote is kept on the `live` branch. Reading
+          # it through GitHub Pages hit HTTP 429 during publishing, so restore
+          # it from git instead of downloading every object back from Pages.
           mkdir -p site
+          if git ls-remote --exit-code --heads origin live >/dev/null 2>&1; then
+            git fetch --depth=1 origin live
+            git archive FETCH_HEAD | tar -x -C site
+          fi
           cp night5449791.flatpakrepo site/night5449791.flatpakrepo
           cp night5449791.gpg site/night5449791.gpg
-          ostree --repo=site/repo init --mode=archive-z2
-
-          code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 4 --retry-delay 3 "$PAGES_REPO_URL/config" || true)
-          if [ "$code" = 200 ]; then
-            ostree --repo=site/repo remote add --no-gpg-verify live "$PAGES_REPO_URL"
-            ostree --repo=site/repo pull --mirror --max-outstanding-fetcher-requests=1 live
-            ostree --repo=site/repo remote delete live
-          elif [ "$code" != 404 ]; then
-            echo "::error::reading the live remote returned HTTP $code" >&2
-            exit 1
+          if [ ! -d site/repo ]; then
+            ostree --repo=site/repo init --mode=archive-z2
           fi
 
           built=src/soberium/target/flatpak-repo
@@ -134,6 +134,18 @@ jobs:
           else
             flatpak build-update-repo "${repo_args[@]}" site/repo
           fi
+
+      - name: Save the live remote to the live branch
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          git -C "$tmp" init -q -b live
+          cp -a site/. "$tmp/"
+          git -C "$tmp" config user.name "github-actions[bot]"
+          git -C "$tmp" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$tmp" add -A
+          git -C "$tmp" commit -q -m "Publish ${{ inputs.source_ref }}"
+          git -C "$tmp" push --force "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" live
 
       - uses: actions/configure-pages@v5
         with:
